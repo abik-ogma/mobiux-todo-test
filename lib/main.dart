@@ -1,130 +1,206 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mobiux_todo_app/todo/models/todo.dart';
 import 'package:mobiux_todo_app/todo/providers/todo_provider.dart';
-import 'package:mobiux_todo_app/todo/ui/widgets/home_screen_tabbar.dart';
-import 'package:mobiux_todo_app/todo/ui/widgets/todo_list_item.dart';
+import 'package:mobiux_todo_app/todo/ui/widgets/todo_card.dart';
+import 'package:mobiux_todo_app/todo/ui/widgets/todo_filter_tabs.dart';
 
 void main() {
-  runApp(const ProviderScope(child: MyApp()));
+  runApp(const ProviderScope(child: TodoApp()));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class TodoApp extends StatelessWidget {
+  const TodoApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      title: 'Mobiux Todo',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        scaffoldBackgroundColor: Colors.white,
+      ),
+      home: const HomeScreen(),
     );
   }
 }
 
-class MyHomePage extends ConsumerStatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  final String title;
+class HomeScreen extends ConsumerStatefulWidget {
+  const HomeScreen({super.key});
 
   @override
-  ConsumerState<MyHomePage> createState() => _MyHomePageState();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _MyHomePageState extends ConsumerState<MyHomePage> {
-  int selectedTabIndex = 0;
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  int _selectedTabIndex = 0;
+  int? _updatingTodoId;
 
-  void _onTabSelected(int index) {
-    setState(() {
-      selectedTabIndex = index;
-    });
+  Future<void> _handleToggleComplete(Todo todo) async {
+    setState(() => _updatingTodoId = todo.id);
+
+    try {
+      await ref.read(todoListProvider.notifier).toggleComplete(todo);
+
+      if (!mounted) return;
+
+      final action = todo.completed ? 'marked as upcoming' : 'completed';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('"${todo.title}" $action'),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+            action: SnackBarAction(
+              label: 'VIEW',
+              onPressed: () {
+                setState(() {
+                  _selectedTabIndex = todo.completed ? 0 : 1;
+                });
+              },
+            ),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Failed to update: $e'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _updatingTodoId = null);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final todoListAsyncValue = ref.watch(todoListProvider);
+    final todoListAsync = ref.watch(todoListProvider);
+
+    final allTodos = todoListAsync.asData?.value ?? [];
+    final upcomingTodos = allTodos.where((t) => !t.completed).toList();
+    final completedTodos = allTodos.where((t) => t.completed).toList();
+    final displayedTodos = _selectedTabIndex == 0
+        ? upcomingTodos
+        : completedTodos;
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              "Hello Jack,",
+            const Text(
+              'Hello Jack,',
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
             Text(
-              "You have work today",
-              style: TextStyle(fontSize: 18, color: Colors.grey),
+              'You have work today',
+              style: TextStyle(fontSize: 14, color: Colors.grey[600]),
             ),
           ],
         ),
         actions: [
-          Row(
-            children: [
-              IconButton(
-                onPressed: () {},
-                icon: Icon(Icons.notifications_none),
-              ),
-              IconButton(onPressed: () {}, icon: Icon(Icons.more_vert_rounded)),
-            ],
+          IconButton(
+            onPressed: () {},
+            icon: const Icon(Icons.notifications_none),
           ),
+          IconButton(onPressed: () {}, icon: const Icon(Icons.more_vert)),
         ],
         centerTitle: false,
       ),
       body: Column(
         children: [
           Container(
-            height: 100,
-            margin: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.all(Radius.circular(16)),
+              color: Colors.grey[200],
+              borderRadius: BorderRadius.circular(16),
             ),
-            child: HomeScreenTabbarWidget(
-              onTabChanged: (index) => _onTabSelected(index),
-            ),
-          ),
-          Expanded(
-            child: todoListAsyncValue.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, stack) => Center(child: Text('Error: $error')),
-              data: (todos) {
-                final filteredTodos = todos.where((todo) {
-                  return selectedTabIndex == 0
-                      ? !todo.completed
-                      : todo.completed;
-                }).toList();
-                if (filteredTodos.isEmpty) {
-                  return Center(child: Text('No todos found'));
-                }
-                return ListView.builder(
-                  itemBuilder: (context, index) => Padding(
-                    padding: const EdgeInsets.all(8.0),
-                    child: TodoListItemWidget(todo: filteredTodos[index]),
-                  ),
-                  itemCount: filteredTodos.length,
-                );
-              },
+            child: TodoFilterTabs(
+              selectedIndex: _selectedTabIndex,
+              onTabChanged: (index) =>
+                  setState(() => _selectedTabIndex = index),
             ),
           ),
+          Expanded(child: _buildBody(todoListAsync, displayedTodos)),
         ],
       ),
     );
   }
-}
 
-class IconAndTextWidget extends StatelessWidget {
-  const IconAndTextWidget({super.key, required this.text, required this.icon});
-  final String text;
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, color: Colors.grey),
-        Text(text, style: TextStyle(color: Colors.grey)),
-      ],
+  Widget _buildBody(AsyncValue<List<Todo>> asyncValue, List<Todo> displayed) {
+    if (asyncValue is AsyncLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (asyncValue is AsyncError) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.error_outline, size: 48, color: Colors.red[300]),
+            const SizedBox(height: 16),
+            Text(
+              'Failed to load todos',
+              style: TextStyle(fontSize: 16, color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonal(
+              onPressed: () => ref.invalidate(todoListProvider),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (displayed.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              _selectedTabIndex == 0
+                  ? Icons.check_circle_outline
+                  : Icons.hourglass_empty,
+              size: 48,
+              color: Colors.grey[400],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _selectedTabIndex == 0
+                  ? 'No upcoming tasks!'
+                  : 'No completed tasks yet',
+              style: TextStyle(fontSize: 16, color: Colors.grey[600]),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => ref.refresh(todoListProvider.future),
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        itemCount: displayed.length,
+        itemBuilder: (context, index) {
+          final todo = displayed[index];
+          return TodoCard(
+            todo: todo,
+            isUpdating: _updatingTodoId == todo.id,
+            onToggleComplete: () => _handleToggleComplete(todo),
+          );
+        },
+      ),
     );
   }
 }
